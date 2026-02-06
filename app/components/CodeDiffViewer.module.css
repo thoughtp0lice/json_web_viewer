@@ -1,0 +1,182 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background-color: #fff;
+}
+
+.emptyState {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: #666;
+  font-size: 14px;
+}
+
+.errorState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: #d73a49;
+  font-size: 14px;
+  padding: 20px;
+  text-align: center;
+}
+
+.hint {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #666;
+  max-width: 500px;
+}
+
+.controls {
+  display: flex;
+  gap: 20px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #ddd;
+  background-color: #f8f8f8;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.controlGroup {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #333;
+}
+
+.button {
+  padding: 6px 12px;
+  border: 1px solid #ccc;
+  background-color: #fff;
+  color: #333;
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 12px;
+  transition: all 0.2s;
+}
+
+.button:hover {
+  background-color: #f0f0f0;
+}
+
+.buttonActive {
+  background-color: #007bff;
+  color: #fff;
+  border-color: #007bff;
+}
+
+.buttonActive:hover {
+  background-color: #0056b3;
+}
+
+.checkboxLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #333;
+  cursor: pointer;
+}
+
+.checkboxLabel input[type="checkbox"] {
+  cursor: pointer;
+}
+
+.stats {
+  display: flex;
+  gap: 20px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #ddd;
+  background-color: #fafafa;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.stat {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.statLabel {
+  font-size: 12px;
+  color: #666;
+}
+
+.statValue {
+  font-size: 14px;
+  font-weight: 600;
+  color: #333;
+}
+
+.diffContent {
+  flex: 1;
+  overflow: auto;
+  background-color: #fff;
+}
+
+.htmlDiffFrame {
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+.unidiffPre {
+  margin: 0;
+  padding: 0;
+  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  background-color: #fff;
+  overflow: auto;
+}
+
+.diffLine {
+  padding: 2px 8px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.diffHeader {
+  background-color: #fafafa;
+  color: #666;
+  font-weight: bold;
+}
+
+.diffHunk {
+  background-color: #e7f2fa;
+  color: #0366d6;
+  font-weight: 600;
+}
+
+.diffRemoved {
+  background-color: #ffeef0;
+  color: #24292e;
+}
+
+.diffRemoved::before {
+  color: #d73a49;
+  font-weight: bold;
+}
+
+.diffAdded {
+  background-color: #e6ffed;
+  color: #24292e;
+}
+
+.diffAdded::before {
+  color: #28a745;
+  font-weight: bold;
+}

@@ -89,6 +89,41 @@
   border-color: #0070f3;
 }
 
+.filterBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid #e0e0e0;
+  background: #f5f9ff;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.filterSelect {
+  padding: 5px 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+  background: white;
+  cursor: pointer;
+  max-width: 200px;
+}
+
+.filterInput {
+  padding: 5px 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+  min-width: 160px;
+}
+
+.filterInput:focus,
+.filterSelect:focus {
+  outline: none;
+  border-color: #0070f3;
+}
+
 .content {
   flex: 1;
   overflow-y: auto;

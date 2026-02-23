@@ -7,9 +7,12 @@ import rehypeHighlight from "rehype-highlight";
 import styles from "./JsonlViewer.module.css";
 import "highlight.js/styles/github.css";
 import CodeDiffViewer from "./CodeDiffViewer";
+import JsonlCommentor from "./JsonlCommentor";
 
 interface JsonlViewerProps {
   filePath: string | null;
+  initialRecord?: number;
+  onRecordChange?: (record: number) => void;
 }
 
 const API_BASE = "http://localhost:8000";
@@ -216,7 +219,7 @@ function isDiffEligible(record: any): boolean {
   return typeof content === "string" && /```/.test(content);
 }
 
-export default function JsonlViewer({ filePath }: JsonlViewerProps) {
+export default function JsonlViewer({ filePath, initialRecord, onRecordChange }: JsonlViewerProps) {
   const [records, setRecords] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -226,6 +229,10 @@ export default function JsonlViewer({ filePath }: JsonlViewerProps) {
   const [renderMarkdown, setRenderMarkdown] = useState(true);
   const [showDiffView, setShowDiffView] = useState(false);
   const [recordInputValue, setRecordInputValue] = useState("1");
+  const [filterField, setFilterField] = useState<string>("");
+  const [filterValue, setFilterValue] = useState<string>("");
+  const [activeFilterField, setActiveFilterField] = useState<string>("");
+  const [activeFilterValue, setActiveFilterValue] = useState<string>("");
 
   useEffect(() => {
     if (!filePath) {
@@ -244,7 +251,9 @@ export default function JsonlViewer({ filePath }: JsonlViewerProps) {
       })
       .then((data) => {
         setRecords(data);
-        setSelectedRecord(0);
+        // Restore record position from URL, clamped to valid range
+        const startRecord = initialRecord && initialRecord < data.length ? initialRecord : 0;
+        setSelectedRecord(startRecord);
         setLoading(false);
       })
       .catch((err) => {
@@ -253,9 +262,10 @@ export default function JsonlViewer({ filePath }: JsonlViewerProps) {
       });
   }, [filePath]);
 
-  // Keep the record input in sync with the selected record
+  // Keep the record input in sync with the selected record, and notify parent
   useEffect(() => {
     setRecordInputValue(String(selectedRecord + 1));
+    onRecordChange?.(selectedRecord);
   }, [selectedRecord]);
 
   // Update available fields whenever the selected record changes
@@ -273,6 +283,49 @@ export default function JsonlViewer({ filePath }: JsonlViewerProps) {
       setSelectedFields(topLevel);
     }
   }, [selectedRecord, records]);
+
+  // Compute filtered record indices based on field/value filter
+  const filteredIndices = (() => {
+    let indices = records.map((_, i) => i);
+    if (activeFilterField && activeFilterValue !== "") {
+      indices = indices.filter((i) => {
+        const val = getValueAtPath(records[i], activeFilterField);
+        const valStr = formatValue(val);
+        return valStr === activeFilterValue;
+      });
+    }
+    return indices;
+  })();
+
+  const currentFilterPos = filteredIndices.indexOf(selectedRecord);
+
+  const applyFilter = () => {
+    setActiveFilterField(filterField);
+    setActiveFilterValue(filterValue);
+    if (filterField && filterValue !== "") {
+      const firstMatch = records.findIndex((record) => {
+        const val = getValueAtPath(record, filterField);
+        const valStr = formatValue(val);
+        return valStr === filterValue;
+      });
+      if (firstMatch >= 0) setSelectedRecord(firstMatch);
+    }
+  };
+
+  const clearFilter = () => {
+    setFilterField("");
+    setFilterValue("");
+    setActiveFilterField("");
+    setActiveFilterValue("");
+  };
+
+  const goToFilteredPrev = () => {
+    if (currentFilterPos > 0) setSelectedRecord(filteredIndices[currentFilterPos - 1]);
+  };
+
+  const goToFilteredNext = () => {
+    if (currentFilterPos < filteredIndices.length - 1) setSelectedRecord(filteredIndices[currentFilterPos + 1]);
+  };
 
   if (!filePath) {
     return (
@@ -397,6 +450,42 @@ export default function JsonlViewer({ filePath }: JsonlViewerProps) {
         </button>
       </div>
 
+      <div className={styles.filterBar}>
+        <select
+          value={filterField}
+          onChange={(e) => setFilterField(e.target.value)}
+          className={styles.filterSelect}
+        >
+          <option value="">-- Filter by field --</option>
+          {availableFields.map((field) => (
+            <option key={field} value={field}>{field}</option>
+          ))}
+        </select>
+        <input
+          type="text"
+          value={filterValue}
+          onChange={(e) => setFilterValue(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") applyFilter(); }}
+          placeholder="Value (exact match)"
+          className={styles.filterInput}
+        />
+        <button onClick={applyFilter} className={styles.navButton}>Filter</button>
+        {activeFilterField && (
+          <>
+            <button onClick={clearFilter} className={styles.navButton}>Clear</button>
+            <button onClick={goToFilteredPrev} disabled={currentFilterPos <= 0} className={styles.navButton}>
+              ← Prev Match
+            </button>
+            <span className={styles.recordInfo}>
+              {currentFilterPos >= 0 ? currentFilterPos + 1 : "?"} / {filteredIndices.length} matches
+            </span>
+            <button onClick={goToFilteredNext} disabled={currentFilterPos >= filteredIndices.length - 1} className={styles.navButton}>
+              Next Match →
+            </button>
+          </>
+        )}
+      </div>
+
       <div className={styles.content}>
         <div className={styles.filePath}>
           <strong>File:</strong> {filePath}
@@ -476,7 +565,9 @@ export default function JsonlViewer({ filePath }: JsonlViewerProps) {
             </div>
           </>
         )}
+
       </div>
+      <JsonlCommentor filePath={filePath} recordIndex={selectedRecord} />
     </div>
   );
 }

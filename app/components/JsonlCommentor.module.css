@@ -202,6 +202,40 @@
   border-color: #0070f3;
 }
 
+/* A verdict that is shown but cannot be changed: the value still reads clearly,
+   the unselected option recedes, and neither responds to the pointer. */
+.radioOptionLocked {
+  cursor: default;
+}
+
+.radioOptionLocked .radioLabel {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.radioOptionLocked .radioLabel:hover {
+  border-color: #ddd;
+  color: #555;
+}
+
+.radioOptionLocked .radioLabelSelected {
+  opacity: 1;
+  background: #6b7280;
+  border-color: #6b7280;
+}
+
+.radioOptionLocked .radioLabelSelected:hover {
+  border-color: #6b7280;
+  color: white;
+}
+
+.lockedHint {
+  align-self: center;
+  font-size: 11px;
+  color: #888;
+  font-style: italic;
+}
+
 .tagField {
   display: flex;
   flex-direction: column;
@@ -310,4 +344,58 @@
   text-align: center;
   color: #999;
   font-size: 13px;
+}
+
+/* Multi-value tag field: the chosen values, shown above the input that adds
+   more, each removable on its own. */
+.chipRow {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  background: #1a56db;
+  border: 1px solid #1a56db;
+  border-radius: 3px;
+  font-size: 11px;
+  color: #fff;
+}
+
+.chipRemove {
+  padding: 0 3px;
+  background: transparent;
+  border: none;
+  border-radius: 2px;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chipRemove:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.addTagButton {
+  padding: 6px 10px;
+  background: #f5f5f5;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.addTagButton:hover:not(:disabled) {
+  background: #e8f0fe;
+  border-color: #c4d7f2;
+}
+
+.addTagButton:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

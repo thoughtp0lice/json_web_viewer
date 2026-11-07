@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useId } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -16,6 +16,81 @@ interface JsonlViewerProps {
 }
 
 const API_BASE = "http://localhost:8000";
+
+// === Lock-step coordination ===
+// Module-level store shared across all JsonlViewer instances. When the
+// user enables lock step and picks a field, navigating in one viewer
+// broadcasts the field's value; every other viewer jumps to the first
+// record where that same field matches.
+type LockStepTarget = { value: any; key: number; sourceViewerId: string };
+type LockStepStore = {
+  enabled: boolean;
+  field: string;
+  target: LockStepTarget | null;
+  viewers: Map<string, { fields: string[] }>;
+};
+
+const lockStepStore: LockStepStore = {
+  enabled: false,
+  field: "",
+  target: null,
+  viewers: new Map(),
+};
+
+const lockStepListeners = new Set<() => void>();
+
+function notifyLockStep() {
+  lockStepListeners.forEach((l) => l());
+}
+
+function setLockStepEnabled(enabled: boolean) {
+  lockStepStore.enabled = enabled;
+  notifyLockStep();
+}
+
+function setLockStepField(field: string) {
+  lockStepStore.field = field;
+  notifyLockStep();
+}
+
+function broadcastLockStep(sourceId: string, value: any) {
+  const prevKey = lockStepStore.target?.key ?? 0;
+  lockStepStore.target = { value, key: prevKey + 1, sourceViewerId: sourceId };
+  notifyLockStep();
+}
+
+function registerLockStepViewer(id: string) {
+  if (!lockStepStore.viewers.has(id)) {
+    lockStepStore.viewers.set(id, { fields: [] });
+    notifyLockStep();
+  }
+}
+
+function updateLockStepViewerFields(id: string, fields: string[]) {
+  const entry = lockStepStore.viewers.get(id);
+  if (entry) {
+    entry.fields = fields;
+    notifyLockStep();
+  }
+}
+
+function unregisterLockStepViewer(id: string) {
+  if (lockStepStore.viewers.delete(id)) {
+    notifyLockStep();
+  }
+}
+
+function useLockStepStore() {
+  const [, setVersion] = useState(0);
+  useEffect(() => {
+    const handler = () => setVersion((v) => v + 1);
+    lockStepListeners.add(handler);
+    return () => {
+      lockStepListeners.delete(handler);
+    };
+  }, []);
+  return lockStepStore;
+}
 
 function formatValue(value: any): string {
   if (value === null || value === undefined) {
@@ -39,6 +114,61 @@ interface FieldDisplayProps {
   value: any;
   level?: number;
   renderMarkdown: boolean;
+  // Dotted path of this field within the record, built as the tree is walked so
+  // that a nested field can be recognised by the same path the filter uses.
+  path?: string;
+  // Paths the server asked to be rendered as markdown; see `_markdown_fields`.
+  markdownFields?: Set<string>;
+  // Ranges the server asked to be coloured, per path; see `_highlights`.
+  highlightRules?: HighlightRules;
+}
+
+// One coloured stretch of a field's text: characters [start, end) are drawn
+// in `color`, with `label` as the hover title. Sent by the server per record
+// as `_highlights`, a map from field path to its ranges, sorted and not
+// overlapping.
+type HighlightRange = { start: number; end: number; label: string; color: string };
+type HighlightRules = Record<string, HighlightRange[]>;
+
+function HighlightedText({ text, ranges }: { text: string; ranges: HighlightRange[] }) {
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  ranges.forEach((range, idx) => {
+    parts.push(text.slice(cursor, range.start));
+    parts.push(
+      <span
+        key={idx}
+        className={styles.highlightedTerm}
+        style={{ color: range.color }}
+        title={range.label}
+      >
+        {text.slice(range.start, range.end)}
+      </span>,
+    );
+    cursor = range.end;
+  });
+  parts.push(text.slice(cursor));
+  return <div className={styles.highlightedText}>{parts}</div>;
+}
+
+function CopyButton({ getText }: { getText: () => string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className={styles.copyButton}
+      onClick={(e) => {
+        e.stopPropagation();
+        navigator.clipboard.writeText(getText()).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1200);
+        });
+      }}
+      title="Copy field content to clipboard"
+    >
+      {copied ? "✓ Copied" : "Copy"}
+    </button>
+  );
 }
 
 function isMarkdown(text: string): boolean {
@@ -61,10 +191,14 @@ function FieldDisplay({
   value,
   level = 0,
   renderMarkdown,
+  path,
+  markdownFields,
+  highlightRules,
 }: FieldDisplayProps) {
   const [expanded, setExpanded] = useState(false);
 
   const indent = level * 20;
+  const fieldPath = path ?? fieldKey;
 
   if (Array.isArray(value)) {
     return (
@@ -76,6 +210,7 @@ function FieldDisplay({
           <span className={styles.expandIcon}>{expanded ? "▼" : "▶"}</span>
           <span className={styles.fieldKey}>{fieldKey}</span>
           <span className={styles.fieldType}>Array ({value.length} items)</span>
+          <CopyButton getText={() => formatValue(value)} />
         </div>
         {expanded && (
           <div className={styles.fieldValue}>
@@ -86,6 +221,9 @@ function FieldDisplay({
                 value={item}
                 level={level + 1}
                 renderMarkdown={renderMarkdown}
+                path={`${fieldPath}[${idx}]`}
+                markdownFields={markdownFields}
+                highlightRules={highlightRules}
               />
             ))}
           </div>
@@ -107,6 +245,7 @@ function FieldDisplay({
           <span className={styles.fieldType}>
             Object ({keys.length} fields)
           </span>
+          <CopyButton getText={() => formatValue(value)} />
         </div>
         {expanded && (
           <div className={styles.fieldValue}>
@@ -117,6 +256,9 @@ function FieldDisplay({
                 value={value[key]}
                 level={level + 1}
                 renderMarkdown={renderMarkdown}
+                path={`${fieldPath}.${key}`}
+                markdownFields={markdownFields}
+                highlightRules={highlightRules}
               />
             ))}
           </div>
@@ -127,8 +269,12 @@ function FieldDisplay({
 
   // Primitive value
   const valueStr = formatValue(value);
-  const isMarkdownContent = typeof value === "string" && isMarkdown(value);
+  const taggedAsMarkdown = markdownFields?.has(fieldPath) ?? false;
+  const isMarkdownContent =
+    typeof value === "string" && (taggedAsMarkdown || isMarkdown(value));
   const shouldRenderAsMarkdown = renderMarkdown && isMarkdownContent;
+  const highlightRanges =
+    typeof value === "string" ? highlightRules?.[fieldPath] : undefined;
 
   return (
     <div className={styles.field} style={{ marginLeft: `${indent}px` }}>
@@ -137,9 +283,12 @@ function FieldDisplay({
         <span className={styles.fieldType}>
           {isMarkdownContent ? "markdown" : typeof value}
         </span>
+        <CopyButton getText={() => valueStr} />
       </div>
       <div className={styles.fieldValue}>
-        {shouldRenderAsMarkdown ? (
+        {highlightRanges ? (
+          <HighlightedText text={valueStr} ranges={highlightRanges} />
+        ) : shouldRenderAsMarkdown ? (
           <div className={styles.markdownContainer}>
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
@@ -204,23 +353,60 @@ function getValueAtPath(obj: any, path: string): any {
   return current;
 }
 
-/**
- * Check if a record is eligible for diff view:
- * - has output_message field
- * - has input_chat array
- * - the last input_chat entry contains a code block (triple backticks)
- */
-function isDiffEligible(record: any): boolean {
-  if (!record || typeof record !== "object") return false;
-  if (!("output_message" in record)) return false;
-  if (!Array.isArray(record.input_chat) || record.input_chat.length === 0) return false;
-  const lastChat = record.input_chat[record.input_chat.length - 1];
-  const content = lastChat?.content ?? "";
-  return typeof content === "string" && /```/.test(content);
+// Which fields a reader chose to display, remembered per file so that a reload
+// does not undo the toggling. Kept in localStorage rather than on the server:
+// it is a property of how someone is reading, not of the data.
+const FIELD_SELECTION_KEY = "throwgen-viewer:selected-fields";
+// The top-level fields the file had when it was last opened. A field missing
+// from this list is new, e.g. one the server has started sending, and is
+// selected on top of the remembered choice so that it is not silently hidden.
+const SEEN_FIELDS_KEY = "throwgen-viewer:seen-fields";
+
+function storedFieldsKey(storeKey: string, filePath: string): string {
+  return `${storeKey}:${filePath}`;
+}
+
+function loadStoredFields(storeKey: string, filePath: string | null): string[] | null {
+  if (!filePath || typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(storedFieldsKey(storeKey, filePath));
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw);
+    // An empty selection is a real choice, so it is restored rather than being
+    // treated as "nothing stored" and overwritten by the defaults.
+    return Array.isArray(parsed)
+      ? parsed.filter((f): f is string => typeof f === "string")
+      : null;
+  } catch {
+    // A quota error, a disabled store, or a value someone else wrote: fall
+    // back to the defaults rather than failing to show the record at all.
+    return null;
+  }
+}
+
+function saveStoredFields(
+  storeKey: string,
+  filePath: string | null,
+  fields: string[],
+): void {
+  if (!filePath || typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      storedFieldsKey(storeKey, filePath),
+      JSON.stringify(fields),
+    );
+  } catch {
+    // Not worth interrupting the reader over; the selection just will not
+    // survive this reload.
+  }
 }
 
 export default function JsonlViewer({ filePath, initialRecord, onRecordChange }: JsonlViewerProps) {
   const [records, setRecords] = useState<any[]>([]);
+  // The file `records` were loaded from. They are not cleared while the next
+  // file is being fetched, so without this the fields would briefly be read off
+  // the previous file's records — and the selection initialised from them.
+  const [recordsPath, setRecordsPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<number>(0);
@@ -229,14 +415,33 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
   const [renderMarkdown, setRenderMarkdown] = useState(true);
   const [showDiffView, setShowDiffView] = useState(false);
   const [recordInputValue, setRecordInputValue] = useState("1");
+  // The file the field selection belongs to, so opening another one starts from
+  // its own top-level fields instead of carrying the previous file's choice over.
+  const selectionFileRef = useRef<string | null>(null);
   const [filterField, setFilterField] = useState<string>("");
   const [filterValue, setFilterValue] = useState<string>("");
   const [activeFilterField, setActiveFilterField] = useState<string>("");
   const [activeFilterValue, setActiveFilterValue] = useState<string>("");
 
+  // Lock-step coordination
+  const viewerId = useId();
+  const lockStep = useLockStepStore();
+  const fromUserNavRef = useRef(false);
+  const fromLockStepRef = useRef(false);
+  const lastTargetKeyRef = useRef<number>(0);
+
+  // Use this for any user-initiated jump so we know to broadcast.
+  // setSelectedRecord called without this wrapper (file load, incoming
+  // lock-step target) will not trigger a broadcast.
+  const userNavigate = (n: number) => {
+    fromUserNavRef.current = true;
+    setSelectedRecord(n);
+  };
+
   useEffect(() => {
     if (!filePath) {
       setRecords([]);
+      setRecordsPath(null);
       return;
     }
 
@@ -251,6 +456,7 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
       })
       .then((data) => {
         setRecords(data);
+        setRecordsPath(filePath);
         // Restore record position from URL, clamped to valid range
         const startRecord = initialRecord && initialRecord < data.length ? initialRecord : 0;
         setSelectedRecord(startRecord);
@@ -262,27 +468,118 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
       });
   }, [filePath]);
 
-  // Keep the record input in sync with the selected record, and notify parent
+  // Keep the record input in sync with the selected record, notify
+  // parent, and broadcast the lock-step value when this change came
+  // from a user-initiated navigation.
   useEffect(() => {
     setRecordInputValue(String(selectedRecord + 1));
     onRecordChange?.(selectedRecord);
+
+    if (records.length === 0 || selectedRecord < 0 || selectedRecord >= records.length) return;
+
+    if (fromLockStepRef.current) {
+      fromLockStepRef.current = false;
+      return;
+    }
+    if (!fromUserNavRef.current) return;
+    fromUserNavRef.current = false;
+
+    if (lockStepStore.enabled && lockStepStore.field) {
+      const value = getValueAtPath(records[selectedRecord], lockStepStore.field);
+      broadcastLockStep(viewerId, value);
+    }
   }, [selectedRecord]);
 
-  // Update available fields whenever the selected record changes
+  // Update available fields whenever the selected record changes.
+  //
+  // Which fields are shown is the reader's choice, so it survives stepping
+  // through records and reloading, and is only chosen for them when a file is
+  // opened for the first time.
+  // The offered list still follows the current record, since records of one
+  // file need not carry the same fields; a selected field that this record does
+  // not have is simply not rendered.
   useEffect(() => {
+    if (recordsPath !== filePath) return;
     if (records.length > 0 && selectedRecord >= 0 && selectedRecord < records.length) {
       const currentRecord = records[selectedRecord];
       const paths = extractAllFieldPaths(currentRecord);
       const fields = paths.sort();
       setAvailableFields(fields);
 
-      // Auto-select top-level fields for the current record
-      const topLevel = fields.filter(
-        (f) => !f.includes(".") && !f.includes("["),
-      );
-      setSelectedFields(topLevel);
+      if (selectionFileRef.current !== filePath) {
+        selectionFileRef.current = filePath;
+        // Every record's top-level fields, not just this one's: a field only
+        // some records carry is still offered and ticked by default.
+        const topLevel = Array.from(
+          new Set(
+            records.flatMap((record) =>
+              record && typeof record === "object"
+                ? Object.keys(record).filter((key) => !key.startsWith("_"))
+                : [],
+            ),
+          ),
+        ).sort();
+        const stored = loadStoredFields(FIELD_SELECTION_KEY, filePath);
+        // A selection saved before seen fields were recorded counts its own
+        // fields as seen, so its unticked fields are offered once more.
+        const seen = loadStoredFields(SEEN_FIELDS_KEY, filePath) ?? stored ?? [];
+        setSelectedFields(
+          stored === null
+            ? topLevel
+            : [...stored, ...topLevel.filter((f) => !stored.includes(f) && !seen.includes(f))],
+        );
+        saveStoredFields(
+          SEEN_FIELDS_KEY,
+          filePath,
+          Array.from(new Set([...seen, ...topLevel])),
+        );
+      }
     }
-  }, [selectedRecord, records]);
+  }, [selectedRecord, records, filePath, recordsPath]);
+
+  // Remember the selection, but only once it belongs to the file on screen, so
+  // that switching files cannot write the outgoing file's choice onto the
+  // incoming one's key.
+  useEffect(() => {
+    if (selectionFileRef.current !== filePath) return;
+    saveStoredFields(FIELD_SELECTION_KEY, filePath, selectedFields);
+  }, [selectedFields, filePath]);
+
+  // Register/unregister this viewer in the shared lock-step store
+  useEffect(() => {
+    registerLockStepViewer(viewerId);
+    return () => unregisterLockStepViewer(viewerId);
+  }, [viewerId]);
+
+  // Publish this viewer's available fields so the lock-step field
+  // selector can offer the union across all open viewers.
+  useEffect(() => {
+    updateLockStepViewerFields(viewerId, availableFields);
+  }, [viewerId, availableFields]);
+
+  // React to incoming lock-step broadcasts: jump to the first record
+  // whose value at the configured field matches the broadcast value.
+  useEffect(() => {
+    const target = lockStep.target;
+    if (!target) return;
+    if (target.key === lastTargetKeyRef.current) return;
+    if (target.sourceViewerId === viewerId) {
+      lastTargetKeyRef.current = target.key;
+      return;
+    }
+    if (!lockStep.enabled || !lockStep.field) return;
+    if (records.length === 0) return;
+
+    lastTargetKeyRef.current = target.key;
+    const targetStr = formatValue(target.value);
+    const matchIdx = records.findIndex(
+      (rec) => formatValue(getValueAtPath(rec, lockStep.field)) === targetStr,
+    );
+    if (matchIdx >= 0 && matchIdx !== selectedRecord) {
+      fromLockStepRef.current = true;
+      setSelectedRecord(matchIdx);
+    }
+  }, [lockStep.target?.key, records.length, lockStep.enabled, lockStep.field, viewerId]);
 
   // Compute filtered record indices based on field/value filter
   const filteredIndices = (() => {
@@ -308,7 +605,7 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
         const valStr = formatValue(val);
         return valStr === filterValue;
       });
-      if (firstMatch >= 0) setSelectedRecord(firstMatch);
+      if (firstMatch >= 0) userNavigate(firstMatch);
     }
   };
 
@@ -320,11 +617,11 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
   };
 
   const goToFilteredPrev = () => {
-    if (currentFilterPos > 0) setSelectedRecord(filteredIndices[currentFilterPos - 1]);
+    if (currentFilterPos > 0) userNavigate(filteredIndices[currentFilterPos - 1]);
   };
 
   const goToFilteredNext = () => {
-    if (currentFilterPos < filteredIndices.length - 1) setSelectedRecord(filteredIndices[currentFilterPos + 1]);
+    if (currentFilterPos < filteredIndices.length - 1) userNavigate(filteredIndices[currentFilterPos + 1]);
   };
 
   if (!filePath) {
@@ -369,6 +666,18 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
 
   const currentRecord = records[selectedRecord];
 
+  // Paths the server asked to be rendered as markdown, rather than left to the
+  // viewer's guess about what the text looks like.
+  const markdownFields = new Set<string>(
+    Array.isArray(currentRecord?._markdown_fields)
+      ? currentRecord._markdown_fields
+      : [],
+  );
+  const highlightRules: HighlightRules =
+    currentRecord?._highlights && typeof currentRecord._highlights === "object"
+      ? currentRecord._highlights
+      : {};
+
   const toggleField = (field: string) => {
     setSelectedFields((prev) => {
       if (prev.includes(field)) {
@@ -387,12 +696,19 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
     }
   };
 
+  // Union of available field paths across all open viewers
+  const allLockStepFields = (() => {
+    const set = new Set<string>();
+    lockStep.viewers.forEach((v) => v.fields.forEach((f) => set.add(f)));
+    return Array.from(set).sort();
+  })();
+
   return (
     <div className={styles.container}>
       <div className={styles.recordSelector}>
         <button
           disabled={selectedRecord === 0}
-          onClick={() => setSelectedRecord(selectedRecord - 1)}
+          onClick={() => userNavigate(selectedRecord - 1)}
           className={styles.navButton}
         >
           ← Previous
@@ -408,7 +724,7 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
               if (e.key === "Enter") {
                 const num = parseInt(recordInputValue, 10);
                 if (!isNaN(num) && num >= 1 && num <= records.length) {
-                  setSelectedRecord(num - 1);
+                  userNavigate(num - 1);
                 } else {
                   setRecordInputValue(String(selectedRecord + 1));
                 }
@@ -417,7 +733,7 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
             onBlur={() => {
               const num = parseInt(recordInputValue, 10);
               if (!isNaN(num) && num >= 1 && num <= records.length) {
-                setSelectedRecord(num - 1);
+                userNavigate(num - 1);
               } else {
                 setRecordInputValue(String(selectedRecord + 1));
               }
@@ -427,20 +743,18 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
         </span>
         <button
           disabled={selectedRecord === records.length - 1}
-          onClick={() => setSelectedRecord(selectedRecord + 1)}
+          onClick={() => userNavigate(selectedRecord + 1)}
           className={styles.navButton}
         >
           Next →
         </button>
-        {isDiffEligible(currentRecord) && (
-          <button
-            onClick={() => setShowDiffView(!showDiffView)}
-            className={`${styles.navButton} ${showDiffView ? styles.activeViewButton : ""}`}
-            title={showDiffView ? "Show field view" : "Show code diff"}
-          >
-            {showDiffView ? "📋 Fields" : "🔀 Diff"}
-          </button>
-        )}
+        <button
+          onClick={() => setShowDiffView(!showDiffView)}
+          className={`${styles.navButton} ${showDiffView ? styles.activeViewButton : ""}`}
+          title={showDiffView ? "Show field view" : "Show code diff"}
+        >
+          {showDiffView ? "📋 Fields" : "🔀 Diff"}
+        </button>
         <button
           onClick={() => setRenderMarkdown(!renderMarkdown)}
           className={`${styles.navButton} ${styles.mdButton}`}
@@ -486,13 +800,62 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
         )}
       </div>
 
+      {lockStep.viewers.size >= 2 && (
+        <div className={styles.filterBar}>
+          <span className={styles.recordInfo}>🔗 Lock Step:</span>
+          <label
+            className={styles.recordInfo}
+            style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer" }}
+          >
+            <input
+              type="checkbox"
+              checked={lockStep.enabled}
+              onChange={(e) => setLockStepEnabled(e.target.checked)}
+            />
+            Enabled
+          </label>
+          <select
+            value={lockStep.field}
+            onChange={(e) => setLockStepField(e.target.value)}
+            disabled={!lockStep.enabled}
+            className={styles.filterSelect}
+          >
+            <option value="">-- Sync field --</option>
+            {allLockStepFields.map((f) => (
+              <option key={f} value={f}>{f}</option>
+            ))}
+          </select>
+          <button
+            className={styles.navButton}
+            onClick={() => {
+              if (!lockStep.field || records.length === 0) return;
+              const value = getValueAtPath(records[selectedRecord], lockStep.field);
+              broadcastLockStep(viewerId, value);
+            }}
+            disabled={!lockStep.enabled || !lockStep.field || records.length === 0}
+            title="Sync other viewers from this viewer's current record"
+          >
+            Sync from this
+          </button>
+          {lockStep.enabled && lockStep.field && (
+            <span className={styles.recordInfo} style={{ fontFamily: "Monaco, 'Courier New', monospace" }}>
+              {(() => {
+                const v = formatValue(getValueAtPath(records[selectedRecord], lockStep.field));
+                const trimmed = v.length > 40 ? v.slice(0, 40) + "…" : v;
+                return `current: ${trimmed}`;
+              })()}
+            </span>
+          )}
+        </div>
+      )}
+
       <div className={styles.content}>
         <div className={styles.filePath}>
           <strong>File:</strong> {filePath}
         </div>
 
         {showDiffView ? (
-          <CodeDiffViewer filePath={filePath} sampleIndex={selectedRecord} />
+          <CodeDiffViewer filePath={filePath} sampleIndex={selectedRecord} record={currentRecord} />
         ) : (
           <>
             <div className={styles.fieldSelector}>
@@ -550,6 +913,9 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
                         fieldKey={path}
                         value={value}
                         renderMarkdown={renderMarkdown}
+                        path={path}
+                        markdownFields={markdownFields}
+                        highlightRules={highlightRules}
                       />
                     )
                   );
@@ -567,7 +933,17 @@ export default function JsonlViewer({ filePath, initialRecord, onRecordChange }:
         )}
 
       </div>
-      <JsonlCommentor filePath={filePath} recordIndex={selectedRecord} />
+      <JsonlCommentor
+        filePath={filePath}
+        recordIndex={
+          // The record's position in the unfiltered file, which is what
+          // annotations are keyed by. It differs from its position in this list
+          // whenever the server prefilters, so it cannot be inferred from here.
+          typeof currentRecord?._record_index === "number"
+            ? currentRecord._record_index
+            : selectedRecord
+        }
+      />
     </div>
   );
 }

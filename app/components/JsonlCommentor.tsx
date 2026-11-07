@@ -12,7 +12,7 @@ const API_BASE = "http://localhost:8000";
 interface FieldSpec {
   name: string;
   label: string;
-  field_type: "text" | "number" | "radio" | "tag";
+  field_type: "text" | "number" | "radio" | "tag" | "tags";
   required: boolean;
   placeholder?: string | null;
   options?: string[] | null;
@@ -20,6 +20,7 @@ interface FieldSpec {
   min_value?: number | null;
   max_value?: number | null;
   default_value?: any;
+  read_only?: boolean;
 }
 
 interface CommentorSpec {
@@ -104,15 +105,23 @@ function RadioField({
   onChange: (v: string) => void;
 }) {
   const options = field.options ?? [];
+  const locked = field.read_only === true;
   return (
     <div className={styles.radioGroup}>
       {options.map((opt) => (
-        <label key={opt} className={styles.radioOption}>
+        <label
+          key={opt}
+          className={`${styles.radioOption} ${locked ? styles.radioOptionLocked : ""}`}
+          title={locked ? "Fixed for this pass; only the categories can be changed" : undefined}
+        >
           <input
             type="radio"
             name={field.name}
             checked={value === opt}
-            onChange={() => onChange(opt)}
+            disabled={locked}
+            onChange={() => {
+              if (!locked) onChange(opt);
+            }}
           />
           <span
             className={`${styles.radioLabel} ${value === opt ? styles.radioLabelSelected : ""}`}
@@ -121,6 +130,11 @@ function RadioField({
           </span>
         </label>
       ))}
+      {locked && (
+        <span className={styles.lockedHint}>
+          fixed — only the categories can be changed
+        </span>
+      )}
     </div>
   );
 }
@@ -169,6 +183,111 @@ function TagField({
       </div>
     </div>
   );
+}
+
+// A tag field holding several values at once. Anything typed in is accepted,
+// not just what is suggested, so a category the taxonomy does not have yet can
+// be introduced while annotating; it is suggested from then on, because the
+// suggestions are collected from what has already been saved.
+function TagsField({
+  field,
+  value,
+  onChange,
+  dynamicTags,
+}: {
+  field: FieldSpec;
+  value: string[];
+  onChange: (v: string[]) => void;
+  dynamicTags: string[];
+}) {
+  const [draft, setDraft] = useState("");
+  const suggestions = dynamicTags.length > 0 ? dynamicTags : (field.options ?? []);
+
+  const add = (tag: string) => {
+    const clean = tag.trim();
+    if (clean && !value.includes(clean)) onChange([...value, clean]);
+    setDraft("");
+  };
+
+  const remove = (tag: string) => onChange(value.filter((t) => t !== tag));
+
+  const toggle = (tag: string) =>
+    value.includes(tag) ? remove(tag) : onChange([...value, tag]);
+
+  return (
+    <div className={styles.tagField}>
+      {value.length > 0 && (
+        <div className={styles.chipRow}>
+          {value.map((tag) => (
+            <span key={tag} className={styles.chip}>
+              {tag}
+              <button
+                type="button"
+                className={styles.chipRemove}
+                onClick={() => remove(tag)}
+                title={`Remove ${tag}`}
+              >
+                {"\u00D7"}
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className={styles.tagInputRow}>
+        <input
+          type="text"
+          className={styles.tagInput}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === ",") {
+              // Enter would submit, and a comma reads as a separator here.
+              e.preventDefault();
+              add(draft);
+            } else if (e.key === "Backspace" && draft === "" && value.length > 0) {
+              remove(value[value.length - 1]);
+            }
+          }}
+          onBlur={() => add(draft)}
+          placeholder={field.placeholder ?? "Type a value and press Enter..."}
+          list={`datalist-${field.name}`}
+        />
+        <datalist id={`datalist-${field.name}`}>
+          {suggestions.map((t) => (
+            <option key={t} value={t} />
+          ))}
+        </datalist>
+        <button
+          type="button"
+          className={styles.addTagButton}
+          onClick={() => add(draft)}
+          disabled={draft.trim() === ""}
+        >
+          Add
+        </button>
+      </div>
+      <div className={styles.tagSuggestions}>
+        {suggestions.map((tag) => (
+          <button
+            key={tag}
+            type="button"
+            className={`${styles.tagSuggestion} ${value.includes(tag) ? styles.tagSuggestionSelected : ""}`}
+            onClick={() => toggle(tag)}
+          >
+            {tag}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// A stored value may be a single tag or a list of them: the field used to hold
+// one category and now holds several, and both shapes are in the store.
+function asTagList(value: any): string[] {
+  if (Array.isArray(value)) return value.filter((v) => String(v).trim() !== "");
+  if (typeof value === "string" && value.trim() !== "") return [value.trim()];
+  return [];
 }
 
 // ---------------------------------------------------------------------------
@@ -250,6 +369,14 @@ function EntryCard({
                 dynamicTags={dynamicTags[field.name] ?? []}
               />
             )}
+            {field.field_type === "tags" && (
+              <TagsField
+                field={field}
+                value={asTagList(entry.values[field.name])}
+                onChange={(v) => updateField(field.name, v)}
+                dynamicTags={dynamicTags[field.name] ?? []}
+              />
+            )}
           </div>
         ))}
       </div>
@@ -314,7 +441,7 @@ export default function JsonlCommentor({
     }
 
     const tagFields = spec.fields.filter(
-      (f) => f.field_type === "tag" && f.dynamic_options_url
+      (f) => (f.field_type === "tag" || f.field_type === "tags") && f.dynamic_options_url
     );
 
     tagFields.forEach((field) => {
@@ -373,7 +500,11 @@ export default function JsonlCommentor({
     const values: Record<string, any> = {};
     if (spec) {
       for (const field of spec.fields) {
-        values[field.name] = field.default_value ?? "";
+        if (field.default_value !== null && field.default_value !== undefined) {
+          values[field.name] = field.default_value;
+        } else {
+          values[field.name] = field.field_type === "tags" ? [] : "";
+        }
       }
     }
     return { values };
@@ -421,7 +552,7 @@ export default function JsonlCommentor({
 
       // Refresh dynamic tags after save (new tags may have been created)
       const tagFields = spec.fields.filter(
-        (f) => f.field_type === "tag" && f.dynamic_options_url
+        (f) => (f.field_type === "tag" || f.field_type === "tags") && f.dynamic_options_url
       );
       tagFields.forEach((field) => {
         fetch(`${API_BASE}${field.dynamic_options_url}`)

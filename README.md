@@ -21,7 +21,7 @@ npm install
 2. Start the development server:
 
 ```bash
-npm run dev
+./run.sh
 ```
 
 The frontend will be available at http://localhost:3000

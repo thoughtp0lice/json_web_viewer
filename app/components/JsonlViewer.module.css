@@ -299,6 +299,23 @@
   font-weight: 500;
 }
 
+.copyButton {
+  margin-left: auto;
+  padding: 6px 12px;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.2s;
+}
+
+.copyButton:hover {
+  background: #f0f0f0;
+  border-color: #0070f3;
+}
+
 .fieldValue {
   padding: 12px;
   background: white;
@@ -496,4 +513,17 @@
   background: #d0d7de;
   border: none;
   margin: 24px 0;
+}
+
+.highlightedText {
+  font-family: 'Monaco', 'Courier New', monospace;
+  font-size: 14px;
+  line-height: 1.8;
+  color: #24292e;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.highlightedTerm {
+  font-weight: 700;
 }
